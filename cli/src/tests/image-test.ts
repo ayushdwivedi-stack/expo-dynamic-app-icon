@@ -6,7 +6,9 @@ import {
   contentBounds,
   contentOutsideCircle,
   createImage,
+  crop,
   decodePng,
+  drawOver,
   edgeColor,
   encodePng,
   grayscale,
@@ -54,6 +56,102 @@ describe('resize', () => {
         expect(out.data[i + 1]).toBeLessThanOrEqual(RED.g + 1);
       }
     }
+  });
+});
+
+describe('crop', () => {
+  it('returns the expected size and pixels for a box inside the image', () => {
+    const img = createImage(4, 4);
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 4; x++) {
+        const i = (y * 4 + x) * 4;
+        img.data[i] = x * 10 + y;
+        img.data[i + 1] = y * 20;
+        img.data[i + 2] = x * 30;
+        img.data[i + 3] = 255;
+      }
+    }
+
+    const out = crop(img, { x0: 1, y0: 1, x1: 3, y1: 4 });
+    expect(out.width).toBe(2);
+    expect(out.height).toBe(3);
+    expect(out.data.length).toBe(2 * 3 * 4);
+
+    for (let y = 0; y < 3; y++) {
+      for (let x = 0; x < 2; x++) {
+        const oi = (y * 2 + x) * 4;
+        expect(Array.from(out.data.subarray(oi, oi + 4))).toEqual([
+          (x + 1) * 10 + (y + 1),
+          (y + 1) * 20,
+          (x + 1) * 30,
+          255,
+        ]);
+      }
+    }
+  });
+});
+
+describe('drawOver', () => {
+  function pixelAt(img: { width: number; data: Uint8Array }, x: number, y: number): number[] {
+    const i = (y * img.width + x) * 4;
+    return Array.from(img.data.subarray(i, i + 4));
+  }
+
+  function setPixel(img: { width: number; data: Uint8Array }, x: number, y: number, rgba: [number, number, number, number]) {
+    const i = (y * img.width + x) * 4;
+    img.data[i] = rgba[0];
+    img.data[i + 1] = rgba[1];
+    img.data[i + 2] = rgba[2];
+    img.data[i + 3] = rgba[3];
+  }
+
+  it('copies opaque pixels and leaves base unchanged under transparent pixels', () => {
+    const base = createImage(4, 4, NAVY);
+    const top = createImage(2, 2); // starts fully transparent
+    setPixel(top, 0, 0, [RED.r, RED.g, RED.b, 255]);
+
+    const res = drawOver(base, top, 1, 1);
+    expect(res).toBe(base);
+    expect(pixelAt(base, 1, 1)).toEqual([RED.r, RED.g, RED.b, 255]);
+    expect(pixelAt(base, 2, 1)).toEqual([NAVY.r, NAVY.g, NAVY.b, NAVY.a]);
+    expect(pixelAt(base, 1, 2)).toEqual([NAVY.r, NAVY.g, NAVY.b, NAVY.a]);
+    expect(pixelAt(base, 2, 2)).toEqual([NAVY.r, NAVY.g, NAVY.b, NAVY.a]);
+    expect(pixelAt(base, 0, 0)).toEqual([NAVY.r, NAVY.g, NAVY.b, NAVY.a]);
+  });
+
+  it('blends semi-transparent pixels over opaque and semi-transparent bases', () => {
+    const base = createImage(4, 4, { r: 0, g: 0, b: 255, a: 255 });
+    setPixel(base, 1, 0, [0, 0, 200, 128]);
+    setPixel(base, 0, 1, [0, 0, 0, 0]);
+
+    const top = createImage(2, 2);
+    setPixel(top, 0, 0, [255, 0, 0, 128]);
+    setPixel(top, 1, 0, [200, 0, 0, 128]);
+    setPixel(top, 0, 1, [200, 100, 50, 128]);
+
+    drawOver(base, top, 0, 0);
+    // Over opaque blue: ta=128/255, ba=1 -> oa=1, r=128, b=127, a=255
+    expect(pixelAt(base, 0, 0)).toEqual([128, 0, 127, 255]);
+    // Over semi-transparent blue: r=134, g=0, b=66, a=192
+    expect(pixelAt(base, 1, 0)).toEqual([134, 0, 66, 192]);
+    // Over fully transparent base: copied directly
+    expect(pixelAt(base, 0, 1)).toEqual([200, 100, 50, 128]);
+  });
+
+  it('clips negative and out-of-bounds offsets without throwing', () => {
+    const base = createImage(4, 4, NAVY);
+    const top = createImage(2, 2, RED);
+
+    expect(() => drawOver(base, top, -1, -1)).not.toThrow();
+    expect(pixelAt(base, 0, 0)).toEqual([RED.r, RED.g, RED.b, 255]);
+    expect(pixelAt(base, 1, 0)).toEqual([NAVY.r, NAVY.g, NAVY.b, NAVY.a]);
+
+    expect(() => drawOver(base, top, 3, 3)).not.toThrow();
+    expect(pixelAt(base, 3, 3)).toEqual([RED.r, RED.g, RED.b, 255]);
+    expect(pixelAt(base, 2, 3)).toEqual([NAVY.r, NAVY.g, NAVY.b, NAVY.a]);
+
+    expect(() => drawOver(base, top, 10, 10)).not.toThrow();
+    expect(() => drawOver(base, top, -5, -5)).not.toThrow();
   });
 });
 
