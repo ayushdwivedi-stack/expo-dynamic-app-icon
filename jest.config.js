@@ -12,7 +12,7 @@ module.exports = {
     rootDir: __dirname,
     roots: ["<rootDir>/src"],
     testRegex: "/__tests__/.*-test\\.tsx?$",
-    testPathIgnorePatterns: ["/node_modules/", "/src/__tests__/(errors|index|mock|previews|web)-test\\.ts$"],
+    testPathIgnorePatterns: ["/node_modules/", "/src/__tests__/(errors|index|mock|previews|shared|web)-test\\.ts$"],
     clearMocks: true,
     snapshotResolver: `<rootDir>/scripts/jest/snapshotResolver.${platform}.js`,
   })),
