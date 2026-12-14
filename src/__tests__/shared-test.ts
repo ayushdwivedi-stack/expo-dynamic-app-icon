@@ -1,9 +1,215 @@
+import { isIconError } from "../errors";
 import {
+  DEFAULT_ICON,
   defaultState,
+  normalizeSetAppIconArgs,
+  normalizeThemeIconsArg,
+  resetWarnings,
   toIconChangeEvent,
   toIconState,
   toThemeIcons,
 } from "../shared";
+
+function expectInvalidArgument(fn: () => unknown, messagePart?: RegExp) {
+  let caught: unknown;
+  try {
+    fn();
+  } catch (error) {
+    caught = error;
+  }
+  expect(isIconError(caught, "INVALID_ARGUMENT")).toBe(true);
+  if (messagePart && caught instanceof Error) {
+    expect(caught.message).toMatch(messagePart);
+  }
+}
+
+describe("normalizeSetAppIconArgs", () => {
+  beforeEach(() => {
+    resetWarnings();
+  });
+
+  it("maps null, undefined and DEFAULT to name: null with default options", () => {
+    expect(normalizeSetAppIconArgs(null, undefined)).toEqual({
+      name: null,
+      apply: "background",
+      silent: true,
+      keepFollowingTheme: false,
+    });
+    expect(normalizeSetAppIconArgs(undefined, undefined)).toEqual({
+      name: null,
+      apply: "background",
+      silent: true,
+      keepFollowingTheme: false,
+    });
+    expect(normalizeSetAppIconArgs(DEFAULT_ICON, undefined)).toEqual({
+      name: null,
+      apply: "background",
+      silent: true,
+      keepFollowingTheme: false,
+    });
+  });
+
+  it("keeps a non-empty icon name and explicit options", () => {
+    expect(
+      normalizeSetAppIconArgs("sunset", {
+        apply: "nextLaunch",
+        keepFollowingTheme: true,
+      }),
+    ).toEqual({
+      name: "sunset",
+      apply: "nextLaunch",
+      silent: true,
+      keepFollowingTheme: true,
+    });
+    expect(normalizeSetAppIconArgs("ocean", { apply: "now" })).toEqual({
+      name: "ocean",
+      apply: "now",
+      silent: true,
+      keepFollowingTheme: false,
+    });
+  });
+
+  it("supports the deprecated boolean second argument with a one-time warning", () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(normalizeSetAppIconArgs("sunset", false)).toEqual({
+        name: "sunset",
+        apply: "background",
+        silent: false,
+        keepFollowingTheme: false,
+      });
+      expect(normalizeSetAppIconArgs("ocean", true)).toEqual({
+        name: "ocean",
+        apply: "background",
+        silent: true,
+        keepFollowingTheme: false,
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("throws INVALID_ARGUMENT for an empty string or non-string name", () => {
+    expectInvalidArgument(
+      () => normalizeSetAppIconArgs("", undefined),
+      /icon name or null/,
+    );
+    expectInvalidArgument(
+      () => normalizeSetAppIconArgs(42, undefined),
+      /icon name or null/,
+    );
+    expectInvalidArgument(
+      () => normalizeSetAppIconArgs({}, undefined),
+      /icon name or null/,
+    );
+  });
+
+  it("throws INVALID_ARGUMENT for non-object options", () => {
+    expectInvalidArgument(
+      () => normalizeSetAppIconArgs("sunset", null as never),
+      /options must be an object/,
+    );
+    expectInvalidArgument(
+      () => normalizeSetAppIconArgs("sunset", "background" as never),
+      /options must be an object/,
+    );
+    expectInvalidArgument(
+      () => normalizeSetAppIconArgs("sunset", 123 as never),
+      /options must be an object/,
+    );
+  });
+
+  it("throws INVALID_ARGUMENT for an unknown apply mode", () => {
+    expectInvalidArgument(
+      () => normalizeSetAppIconArgs("sunset", { apply: "later" as never }),
+      /Unknown apply mode/,
+    );
+  });
+
+  it("throws INVALID_ARGUMENT for a non-boolean keepFollowingTheme", () => {
+    expectInvalidArgument(
+      () =>
+        normalizeSetAppIconArgs("sunset", {
+          keepFollowingTheme: "yes" as never,
+        }),
+      /keepFollowingTheme must be true or false/,
+    );
+    expectInvalidArgument(
+      () =>
+        normalizeSetAppIconArgs("sunset", {
+          keepFollowingTheme: 1 as never,
+        }),
+      /keepFollowingTheme must be true or false/,
+    );
+  });
+});
+
+describe("normalizeThemeIconsArg", () => {
+  it("returns null for null", () => {
+    expect(normalizeThemeIconsArg(null)).toBeNull();
+  });
+
+  it("defaults omitted or null light to DEFAULT", () => {
+    expect(normalizeThemeIconsArg({ dark: "midnight" })).toEqual({
+      light: DEFAULT_ICON,
+      dark: "midnight",
+    });
+    expect(normalizeThemeIconsArg({ light: null, dark: "midnight" })).toEqual({
+      light: DEFAULT_ICON,
+      dark: "midnight",
+    });
+    expect(normalizeThemeIconsArg({ light: "sunrise", dark: null })).toEqual({
+      light: "sunrise",
+      dark: DEFAULT_ICON,
+    });
+  });
+
+  it("throws INVALID_ARGUMENT when dark is missing or input is not an object", () => {
+    expectInvalidArgument(
+      () => normalizeThemeIconsArg(undefined),
+      /expects \{ light\?, dark \} or null/,
+    );
+    expectInvalidArgument(
+      () => normalizeThemeIconsArg("midnight"),
+      /expects \{ light\?, dark \} or null/,
+    );
+    expectInvalidArgument(
+      () => normalizeThemeIconsArg({}),
+      /expects \{ light\?, dark \} or null/,
+    );
+    expectInvalidArgument(
+      () => normalizeThemeIconsArg({ light: "sunrise" }),
+      /expects \{ light\?, dark \} or null/,
+    );
+  });
+
+  it("throws INVALID_ARGUMENT when light or dark is an empty string or non-string", () => {
+    expectInvalidArgument(
+      () => normalizeThemeIconsArg({ light: "", dark: "midnight" }),
+      /"light" must be an icon name/,
+    );
+    expectInvalidArgument(
+      () => normalizeThemeIconsArg({ dark: 42 }),
+      /"dark" must be an icon name/,
+    );
+  });
+
+  it("throws INVALID_ARGUMENT when light and dark resolve to the same icon", () => {
+    expectInvalidArgument(
+      () => normalizeThemeIconsArg({ light: "sunset", dark: "sunset" }),
+      /are both "sunset"/,
+    );
+    expectInvalidArgument(
+      () => normalizeThemeIconsArg({ dark: null }),
+      /are both "DEFAULT"/,
+    );
+    expectInvalidArgument(
+      () => normalizeThemeIconsArg({ light: DEFAULT_ICON, dark: DEFAULT_ICON }),
+      /are both "DEFAULT"/,
+    );
+  });
+});
 
 describe("toThemeIcons", () => {
   it("returns the pair when light and dark are strings", () => {
